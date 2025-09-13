@@ -326,6 +326,81 @@ class SessionController < ApplicationController
     params.require(:login)
     params.require(:password)
 
+    # =================================================================
+    # BEGIN CUSTOM INTEGRATION
+    # =================================================================
+    #
+    # This section makes an API call to an external service to
+    # authenticate the user and fetch their profile information.
+    #
+    # TODO: Replace the placeholder values with your actual API
+    #       endpoint and credentials.
+    #
+    # =================================================================
+
+    require 'net/http'
+    require 'uri'
+    require 'json'
+
+    # Placeholder for your external API endpoint
+    api_url = 'YOUR_API_ENDPOINT_HERE'
+    uri = URI.parse(api_url)
+
+    # Create the HTTP request
+    request = Net::HTTP::Post.new(uri.request_uri)
+    request['Content-Type'] = 'application/json'
+    # TODO: Add any other necessary headers, e.g., an API key
+    # request['Authorization'] = 'Bearer YOUR_API_KEY_HERE'
+
+    # Set the request body with the user's credentials
+    request.body = {
+      username: params[:login],
+      password: params[:password]
+    }.to_json
+
+    # Make the API call
+    begin
+      response = Net::HTTP.start(uri.host, uri.port, use_ssl: uri.scheme == 'https') do |http|
+        http.request(request)
+      end
+
+      if response.is_a?(Net::HTTPSuccess)
+        # Parse the response body to get the user's profile information
+        profile_data = JSON.parse(response.body)
+
+        # Find the user by their email from the API response
+        user = User.find_by_email(profile_data['email'])
+
+        if user.nil?
+          # User does not exist, so create a new one
+          user = User.create!(
+            email: profile_data['email'],
+            username: profile_data['username'],
+            name: profile_data['name'],
+            password: SecureRandom.hex(16),
+            active: true,
+            email_confirmed: true
+          )
+        else
+          # User already exists, so update their profile information
+          user.update!(name: profile_data['name'])
+        end
+
+        # Log the user in and return
+        log_on_user(user)
+        render_serialized(user, UserSerializer)
+        return
+      end
+    rescue => e
+      # If there's an error with the API call, log it and continue to
+      # the original Discourse authentication logic.
+      Rails.logger.error "External API authentication failed: #{e.message}"
+    end
+
+    # =================================================================
+    # END CUSTOM INTEGRATION
+    # =================================================================
+
     return invalid_credentials if params[:password].length > User.max_password_length
 
     user = User.find_by_username_or_email(normalized_login_param)
